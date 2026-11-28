@@ -50,3 +50,10 @@ Semua pengaturan ada di **`config.js`** — kode pairing, nama pack/author, dura
 - **ffmpeg 8/9**: `-vsync 0` diganti `-fps_mode passthrough` (opsi lama sudah dihapus ffmpeg).
 - **Abaikan pesan channel & status** (`bot.js`): pesan `@newsletter` / `status@broadcast`
   dilewati — medianya tidak bisa didekripsi bot (`bad decrypt`).
+- **Hanya pengguna tertentu** (`config.js` → `allowedSenders`, `features/bot-policy.js`):
+  isi daftar nomor/LID yang boleh memakai bot; kosong = semua orang boleh.
+  Yang tidak ada di daftar mendapat balasan penolakan dan tidak dilayani.
+- **Pilihan audio video** (`bot.js`, `features/bot-policy.js`): kalau video beraudio
+  dikirim, bot bertanya dulu — balas *1* untuk audio dari video, *2* untuk audio
+  lain (pakai audio yang sudah disimpan, atau kirim audio baru). Pilihan kedaluwarsa
+  setelah `videoDecisionTimeoutMs` (default 5 menit).

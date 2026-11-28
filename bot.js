@@ -26,6 +26,12 @@ import {
   videoHasAudio,
   extractAudioFromVideo,
 } from "./features/audiosticker-native.js";
+import {
+  isAllowedSender,
+  parseVideoChoice,
+  videoChoiceQuestion,
+  DENIED_TEXT,
+} from "./features/bot-policy.js";
 
 import { buildMenuHtml, sendRichMenu } from "./features/richmenu.js";
 
@@ -98,8 +104,70 @@ const HELP = `🎨 *Bot Audiosticker — XCPT*
 
 Bisa dibalik (gambar dulu baru audio), dan tanpa \`!as\` juga bisa — media langsung dikenali.
 Stiker yang sudah ada bisa diberi suara: reply stikernya pakai \`!as\` setelah audio disimpan.
+Video beraudio: bot akan tanya dulu — pakai audio video (balas 1) atau audio lain (balas 2).
 
 Perintah: \`!menu\` bantuan`;
+
+// ── Video: deteksi & pilihan audio ──
+function isVideo(buf) {
+  return Buffer.isBuffer(buf) && buf.length > 12 && buf.toString("ascii", 4, 8) === "ftyp";
+}
+
+// Ambil video yang sedang menunggu pilihan audio (null kalau tidak ada / sudah kedaluwarsa)
+function getPendingVideo(sessionKey) {
+  const p = pending.get(sessionKey);
+  if (!p?.videoChoice) return null;
+  if (Date.now() > p.expiresAt) {
+    pending.delete(sessionKey);
+    return null;
+  }
+  return p;
+}
+
+// Simpan video yang menunggu pilihan audio + tanyakan ke pengirim
+async function askVideoAudioChoice(sock, jid, msg, sessionKey, videoBuf) {
+  const prev = pending.get(sessionKey);
+  const hasSavedAudio = audioSession.has(sessionKey) || !!prev?.audioBuf;
+  pending.set(sessionKey, {
+    mediaBuf: videoBuf,
+    videoChoice: true,
+    audioBuf: prev?.audioBuf,
+    expiresAt: Date.now() + config.videoDecisionTimeoutMs,
+  });
+  setTimeout(() => {
+    const p = pending.get(sessionKey);
+    if (p?.videoChoice && Date.now() >= p.expiresAt) pending.delete(sessionKey);
+  }, config.videoDecisionTimeoutMs + 1000).unref();
+  await sendText(sock, jid, msg, videoChoiceQuestion(hasSavedAudio));
+}
+
+// Proses jawaban "1" / "2" untuk video yang menunggu pilihan audio
+async function handleVideoChoice(sock, jid, msg, sessionKey, pv, choice) {
+  pending.delete(sessionKey);
+  if (choice === 1) {
+    const audioBuf = await extractAudioFromVideo(pv.mediaBuf);
+    await sendNativeAudioSticker(sock, jid, msg, audioBuf, pv.mediaBuf);
+    return;
+  }
+  // choice === 2: audio lain
+  if (audioSession.has(sessionKey)) {
+    const { audioBuf } = audioSession.get(sessionKey);
+    audioSession.delete(sessionKey);
+    await sendNativeAudioSticker(sock, jid, msg, audioBuf, pv.mediaBuf);
+    return;
+  }
+  if (pv.audioBuf) {
+    await sendNativeAudioSticker(sock, jid, msg, pv.audioBuf, pv.mediaBuf);
+    return;
+  }
+  // Belum ada audio lain → tunggu audio dikirim
+  pending.set(sessionKey, {
+    mediaBuf: pv.mediaBuf,
+    awaitingAudio: true,
+    expiresAt: Date.now() + config.videoDecisionTimeoutMs,
+  });
+  await sendText(sock, jid, msg, "Oke, kirim audionya (mp3/ogg/m4a/VN) 👉");
+}
 
 async function start() {
   const { state, saveCreds } = await useMultiFileAuthState(path.join(__dirname, "auth"));
@@ -159,15 +227,39 @@ async function start() {
     const isCmd = /^[.!]?\s*(as|astick|audiosticker|stikeraudio|menu|help)\b/i.test(text);
 
     try {
+      const cls = classify(mtype);
+      const wantsBot = isCmd || cls === "media" || cls === "audio";
+      // Hanya pengirim yang diizinkan yang dilayani (teks biasa tetap diabaikan seperti sebelumnya)
+      if (wantsBot && !isAllowedSender(sender)) {
+        console.log("DITOLAK (bukan allowedSenders):", sender);
+        await sendText(sock, jid, msg, DENIED_TEXT);
+        return;
+      }
+
+      // Jawaban pilihan audio video (balasan "1" / "2")
+      if (text && !isCmd) {
+        const pv = getPendingVideo(sessionKey);
+        const choice = pv ? parseVideoChoice(text) : null;
+        if (pv && choice) {
+          await handleVideoChoice(sock, jid, msg, sessionKey, pv, choice);
+          return;
+        }
+      }
+
       if (isCmd) {
         await handleCommand(sock, jid, msg, text, mtype, sessionKey);
         return;
       }
 
       // Media tanpa teks → lanjutkan pending flow
-      const cls = classify(mtype);
       if ((cls === "media" || cls === "audio") && !text) {
+        // Video yang menunggu pilihan audio: media baru menggantikannya
+        const pv = getPendingVideo(sessionKey);
         let p = pending.get(sessionKey);
+        if (pv && cls === "media") {
+          pending.delete(sessionKey);
+          p = null;
+        }
         if (!p) {
           // otomatis mulai sesi
           p = {};
@@ -176,9 +268,20 @@ async function start() {
         const buf = await getMediaBuffer(sock, msg, mtype);
         if (!buf) throw new Error("Gagal ambil media dari pesan");
         if (cls === "audio") {
+          // Audio dikirim saat video menunggu pilihan → pakai audio ini untuk videonya
+          if (pv) {
+            pending.delete(sessionKey);
+            await sendNativeAudioSticker(sock, jid, msg, buf, pv.mediaBuf);
+            return;
+          }
           p.audioBuf = buf;
           await sendText(sock, jid, msg, "🎵 Audio diterima ✅");
         } else {
+          // Video beraudio → tanyakan dulu audionya mau yang mana
+          if (isVideo(buf) && (await videoHasAudio(buf))) {
+            await askVideoAudioChoice(sock, jid, msg, sessionKey, buf);
+            return;
+          }
           p.mediaBuf = buf;
           await sendText(sock, jid, msg, "🖼️ Media diterima ✅");
         }
@@ -227,12 +330,11 @@ async function handleCommand(sock, jid, msg, text, mtype, sessionKey) {
       return;
     }
 
-    // VIDEO beraudio → langsung jadi audio sticker (pakai track audionya sendiri)
-    if (cls === "media" && buf.length > 12 && buf.toString("ascii", 4, 8) === "ftyp") {
+    // VIDEO beraudio → tanyakan dulu: pakai audio video atau audio lain
+    if (cls === "media" && isVideo(buf)) {
       const hasAudio = await videoHasAudio(buf);
       if (hasAudio) {
-        const audioBuf = await extractAudioFromVideo(buf);
-        await sendNativeAudioSticker(sock, jid, msg, audioBuf, buf);
+        await askVideoAudioChoice(sock, jid, msg, sessionKey, buf);
         return;
       }
       // video tanpa audio → perlakukan seperti media biasa (tunggu audio)

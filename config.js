@@ -28,4 +28,15 @@ export default {
 
   // Perintah fitur audiosticker
   commands: ["as", "astick", "audiosticker", "stikeraudio"],
+
+  // ── Siapa yang boleh memakai bot ──
+  // Daftar pengirim yang diizinkan (nomor WA atau LID, tanpa @...).
+  // KOSONG = semua orang boleh. Kalau diisi, hanya yang ada di daftar yang dilayani.
+  // LID adalah angka @lid yang terlihat di log bot, mis. "PESAN MASUK: ... 96327895621653@lid".
+  // PENTING: masukkan nomormu sendiri — kalau tidak ada di daftar, bot tidak akan meresponsmu.
+  // Di bawah ini sudah diisi LID yang terlihat saat tes .menu; ganti/tambah sesuai kebutuhan.
+  allowedSenders: ["96327895621653"],
+
+  // Berapa lama bot menunggu jawaban pilihan audio video (milidetik). Lewat dari itu, video dibuang.
+  videoDecisionTimeoutMs: 5 * 60 * 1000, // 5 menit
 };
