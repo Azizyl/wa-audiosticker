@@ -53,6 +53,9 @@ Semua pengaturan ada di **`config.js`** — kode pairing, nama pack/author, dura
 - **Hanya pengguna tertentu** (`config.js` → `allowedSenders`, `features/bot-policy.js`):
   isi daftar nomor/LID yang boleh memakai bot; kosong = semua orang boleh.
   Yang tidak ada di daftar mendapat balasan penolakan dan tidak dilayani.
+  Kelola lewat perintah (dari folder bot, lalu restart bot):
+  `node add-user.js 628xxx` (tambah), `node add-user.js --list` (lihat),
+  `node add-user.js --remove 628xxx` (hapus). Nomor `08xxx` otomatis jadi `628xxx`.
 - **Pilihan audio video** (`bot.js`, `features/bot-policy.js`): kalau video beraudio
   dikirim, bot bertanya dulu — balas *1* untuk audio dari video, *2* untuk audio
   lain (pakai audio yang sudah disimpan, atau kirim audio baru). Pilihan kedaluwarsa
