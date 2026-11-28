@@ -43,8 +43,10 @@ Semua pengaturan ada di **`config.js`** — kode pairing, nama pack/author, dura
 
 - **Stiker otomatis ≤ 1 MB** (`config.js` → `maxStickerBytes`, default `1024 * 1024`):
   video/gambar otomatis diturunkan kualitasnya (video: q 50 → 10; gambar: q 82 → 10)
-  sampai ukurannya di bawah batas. Durasi & audio tidak diubah sama sekali.
-  Kalau pada kualitas minimum masih di atas batas, bot membalas error yang jelas.
+  sampai ukurannya di bawah batas; kalau masih kebesaran, fps video diturunkan
+  (10 → 8 → 6 → 5 → 4) — animasi jadi lebih patah-patah, tapi durasi & audio
+  tidak diubah sama sekali. Kalau pada fps 4 masih di atas batas, bot membalas
+  error yang jelas.
 - **ffmpeg 8/9**: `-vsync 0` diganti `-fps_mode passthrough` (opsi lama sudah dihapus ffmpeg).
 - **Abaikan pesan channel & status** (`bot.js`): pesan `@newsletter` / `status@broadcast`
   dilewati — medianya tidak bisa didekripsi bot (`bad decrypt`).

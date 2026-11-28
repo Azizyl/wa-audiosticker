@@ -203,16 +203,16 @@ function isVideoBuffer(buf) {
 }
 
 // Batas ukuran stiker (byte) — dari config, default 1 MB.
-// Hanya kualitas visual yang diturunkan; durasi & audio tidak disentuh.
+// Hanya kualitas visual & kelancaran (fps) yang diturunkan; durasi & audio tidak disentuh.
 const MAX_STICKER_BYTES = config.maxStickerBytes ?? 1024 * 1024;
 
-// Encode video → webp animasi 512x512 (fps 10, transparan, loop) pada satu kualitas.
+// Encode video → webp animasi 512x512 (transparan, loop) pada satu kualitas & fps.
 // "-fps_mode passthrough" = "-vsync 0" versi lama; "-vsync" sudah dihapus di ffmpeg 8/9.
-async function encodeVideoToWebp(inPath, outPath, quality) {
+async function encodeVideoToWebp(inPath, outPath, quality, fps) {
   await execFileAsync("ffmpeg", [
     "-y",
     "-i", inPath,
-    "-vf", "fps=10,scale=512:512:force_original_aspect_ratio=decrease,format=rgba,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=#00000000,setsar=1",
+    "-vf", `fps=${fps},scale=512:512:force_original_aspect_ratio=decrease,format=rgba,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=#00000000,setsar=1`,
     "-c:v", "libwebp",
     "-lossless", "0",
     "-compression_level", "6",
@@ -228,8 +228,9 @@ async function encodeVideoToWebp(inPath, outPath, quality) {
   return out;
 }
 
-// video → webp animasi 512x512; otomatis turunkan kualitas (50 → 10)
-// sampai ukuran ≤ MAX_STICKER_BYTES. Durasi & audio tidak diubah.
+// video → webp animasi 512x512; otomatis kecilkan sampai ≤ MAX_STICKER_BYTES.
+// Tahap 1: fps 10, kualitas 50 → 10. Tahap 2: fps 8 → 6 → 5 → 4, kualitas 30 → 10.
+// Menurunkan fps hanya membuat animasi lebih patah-patah; durasi & audio tidak berubah.
 async function videoToAnimatedWebp(videoBuf) {
   const tmpId = randomBytes(6).toString("hex");
   const inPath = path.join(os.tmpdir(), `as_vid_${tmpId}.mp4`);
@@ -237,14 +238,26 @@ async function videoToAnimatedWebp(videoBuf) {
   try {
     await fs.writeFile(inPath, videoBuf);
     let best = null;
-    for (const q of [50, 40, 30, 20, 10]) {
-      const out = await encodeVideoToWebp(inPath, outPath, q);
-      if (!best || out.length < best.length) best = out;
+    let bestFps = 10;
+    const attempt = async (q, fps) => {
+      const out = await encodeVideoToWebp(inPath, outPath, q, fps);
+      if (!best || out.length < best.length) { best = out; bestFps = fps; }
       if (out.length <= MAX_STICKER_BYTES) return out;
-      console.log(`[as] webp q=${q} masih ${(out.length / 1024).toFixed(0)} KB — turunkan kualitas...`);
+      console.log(`[as] webp fps=${fps} q=${q} masih ${(out.length / 1024).toFixed(0)} KB — kecilkan lagi...`);
+      return null;
+    };
+    for (const q of [50, 40, 30, 20, 10]) {
+      const hit = await attempt(q, 10);
+      if (hit) return hit;
+    }
+    for (const fps of [8, 6, 5, 4]) {
+      for (const q of [30, 20, 10]) {
+        const hit = await attempt(q, fps);
+        if (hit) return hit;
+      }
     }
     throw new Error(
-      `stiker masih ${(best.length / 1024).toFixed(0)} KB (> ${(MAX_STICKER_BYTES / 1024 / 1024).toFixed(2)} MB) pada kualitas minimum`
+      `stiker masih ${(best.length / 1024).toFixed(0)} KB (> ${(MAX_STICKER_BYTES / 1024 / 1024).toFixed(2)} MB) pada kualitas minimum (fps ${bestFps})`
     );
   } finally {
     await fs.unlink(inPath).catch(() => {});
