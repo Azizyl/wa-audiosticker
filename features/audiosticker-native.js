@@ -295,6 +295,39 @@ export async function extractAudioFromVideo(videoBuf) {
   }
 }
 
+// Host media WhatsApp — v5: stiker (dan sebagian media lain) membawa `url` di
+// a.whatsapp.net, tapi host itu tidak bisa dijangkau dari sebagian jaringan /
+// proxy, padahal `directPath` yang sama valid di mmg.whatsapp.net (host media
+// default Baileys; terverifikasi: URL enc yang sama 000 di a.whatsapp.net,
+// 200 di mmg.whatsapp.net). Baileys 7.0.0-rc14 memakai host dari `url` apa
+// adanya; upstream master sudah menganggap a.whatsapp.net sebagai placeholder.
+// Paksa ke mmg.whatsapp.net — hanya untuk host placeholder itu, host lain
+// dibiarkan apa adanya.
+export const MEDIA_HOST = "mmg.whatsapp.net";
+const PLACEHOLDER_MEDIA_HOSTS = new Set(["a.whatsapp.net"]);
+
+function mediaUrlHost(url) {
+  if (typeof url !== "string") return null;
+  try { return new URL(url).host; } catch { return null; }
+}
+
+// Opts untuk downloadContentFromMessage: { host } hanya bila url-nya placeholder.
+// Bila directPath tidak ada, Baileys memakai `url` apa adanya — jadi url-nya
+// juga ditulis ulang (lihat rewriteMediaUrl) agar jalur itu ikut benar.
+function mediaHostOverride(mediaObj) {
+  if (!mediaObj || !PLACEHOLDER_MEDIA_HOSTS.has(mediaUrlHost(mediaObj.url))) return null;
+  return { host: MEDIA_HOST };
+}
+
+function rewriteMediaUrl(mediaObj) {
+  if (!mediaObj || !PLACEHOLDER_MEDIA_HOSTS.has(mediaUrlHost(mediaObj.url))) return mediaObj;
+  try {
+    const u = new URL(mediaObj.url);
+    u.host = MEDIA_HOST;
+    return { ...mediaObj, url: u.toString() };
+  } catch { return mediaObj; }
+}
+
 // Download media dari pesan WA (image/sticker/audio/video/document)
 export async function downloadQuotedBuffer(sock, msg) {
   const rawMsg = msg.message || {};
@@ -314,7 +347,11 @@ export async function downloadQuotedBuffer(sock, msg) {
         : rawMsg.documentMessage
           ? "document"
           : "video";
-  const stream = await downloadContentFromMessage(mediaObj, dlType);
+  const stream = await downloadContentFromMessage(
+    rewriteMediaUrl(mediaObj),
+    dlType,
+    mediaHostOverride(mediaObj) || undefined
+  );
   const chunks = [];
   for await (const chunk of stream) chunks.push(chunk);
   return Buffer.concat(chunks);

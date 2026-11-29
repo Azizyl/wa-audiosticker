@@ -25,6 +25,7 @@ import {
   audioSession,
   videoHasAudio,
   extractAudioFromVideo,
+  MEDIA_HOST,
 } from "./features/audiosticker-native.js";
 import {
   isAllowedSender,
@@ -72,7 +73,7 @@ async function getMediaBuffer(sock, msg, mtype) {
   if (!node?.mediaKey) return null;
   const buf = await downloadQuotedBuffer(sock, msg).catch(() => null);
   if (buf && buf.length > 100) return buf;
-  const buf2 = await downloadMediaMessage(msg, "buffer", {}, {
+  const buf2 = await downloadMediaMessage(msg, "buffer", { host: MEDIA_HOST }, {
     reuploadRequest: sock.updateMediaMessage,
   });
   return buf2 && buf2.length > 100 ? buf2 : null;

@@ -64,3 +64,8 @@ Semua pengaturan ada di **`config.js`** — kode pairing, nama pack/author, dura
   kirim stiker/gambar/GIF/video langsung (tanpa teks) langsung digabung jadi audio
   sticker — sebelumnya bot malah minta audio lagi. Audio yang disimpan terpakai
   sekali lalu dihapus; video beraudio tetap ditanya dulu (balas *1*/*2*).
+- **Unduhan media lewat mmg.whatsapp.net** (`features/audiosticker-native.js`,
+  `bot.js`, v5): stiker membawa `url` di `a.whatsapp.net` yang tidak bisa
+  dijangkau sebagian proxy — unduhan dipaksa ke `mmg.whatsapp.net` (host media
+  default Baileys; `directPath` yang sama terverifikasi bisa diunduh dari sana).
+  Hanya host `a.whatsapp.net` yang ditulis ulang; host lain dibiarkan apa adanya.
