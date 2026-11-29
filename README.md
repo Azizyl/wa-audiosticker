@@ -60,3 +60,7 @@ Semua pengaturan ada di **`config.js`** — kode pairing, nama pack/author, dura
   dikirim, bot bertanya dulu — balas *1* untuk audio dari video, *2* untuk audio
   lain (pakai audio yang sudah disimpan, atau kirim audio baru). Pilihan kedaluwarsa
   setelah `videoDecisionTimeoutMs` (default 5 menit).
+- **Stiker polos langsung jadi** (`bot.js`, v4): setelah audio disimpan lewat `!as`,
+  kirim stiker/gambar/GIF/video langsung (tanpa teks) langsung digabung jadi audio
+  sticker — sebelumnya bot malah minta audio lagi. Audio yang disimpan terpakai
+  sekali lalu dihapus; video beraudio tetap ditanya dulu (balas *1*/*2*).

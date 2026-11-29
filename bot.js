@@ -103,7 +103,7 @@ const HELP = `🎨 *Bot Audiosticker — XCPT*
 → Audio sticker NATIVE dibikin — ikon speaker di WA! 🔊
 
 Bisa dibalik (gambar dulu baru audio), dan tanpa \`!as\` juga bisa — media langsung dikenali.
-Stiker yang sudah ada bisa diberi suara: reply stikernya pakai \`!as\` setelah audio disimpan.
+Stiker yang sudah ada bisa diberi suara: kirim stikernya langsung setelah audio disimpan, atau reply stikernya pakai \`!as\`.
 Video beraudio: bot akan tanya dulu — pakai audio video (balas 1) atau audio lain (balas 2).
 
 Perintah: \`!menu\` bantuan`;
@@ -283,6 +283,14 @@ async function start() {
             return;
           }
           p.mediaBuf = buf;
+          // v4: audio sudah disimpan lewat !as → pakai langsung, jangan minta lagi
+          if (!p.audioBuf && audioSession.has(sessionKey)) {
+            const { audioBuf } = audioSession.get(sessionKey);
+            audioSession.delete(sessionKey);
+            pending.delete(sessionKey);
+            await sendNativeAudioSticker(sock, jid, msg, audioBuf, buf);
+            return;
+          }
           await sendText(sock, jid, msg, "🖼️ Media diterima ✅");
         }
         if (p.mediaBuf && p.audioBuf) {
