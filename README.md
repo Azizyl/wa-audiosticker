@@ -69,3 +69,13 @@ Semua pengaturan ada di **`config.js`** — kode pairing, nama pack/author, dura
   dijangkau sebagian proxy — unduhan dipaksa ke `mmg.whatsapp.net` (host media
   default Baileys; `directPath` yang sama terverifikasi bisa diunduh dari sana).
   Hanya host `a.whatsapp.net` yang ditulis ulang; host lain dibiarkan apa adanya.
+- **Suntik audio ke stiker** (`bot.js`, `features/bot-policy.js`,
+  `features/audiosticker-native.js`, v6): kirim stiker polos tanpa audio
+  tersimpan → bot bertanya: balas *1* untuk kirim audio (mp3/ogg/m4a/VN),
+  *2* untuk ambil audio dari stiker suara lain (donor). Donor harus stiker
+  suara — stiker biasa ditolak dengan sopan dan pengguna bisa kirim donor
+  lain; ketik *batal* untuk berhenti. Timeout 5 menit, sama seperti pilihan
+  video. Berlaku juga lewat `!as` + stiker. Opsi 2 butuh patch decode proto:
+  skema Baileys membuang field `audioStickerMessage`/`audioMessage` saat
+  decode, jadi patch memulihkannya dari bytes mentah (terbukti lewat
+  round-trip encode→decode).

@@ -44,5 +44,33 @@ export function videoChoiceQuestion(hasSavedAudio) {
   );
 }
 
+// Jawaban pilihan sumber audio suntik → 1 (kirim audio) / 2 (dari stiker lain) / null
+export function parseInjectChoice(text) {
+  const t = String(text || "").trim().toLowerCase();
+  if (!t) return null;
+  if (/^1([^\d]|$)/.test(t)) return 1;
+  if (/^2([^\d]|$)/.test(t)) return 2;
+  if (/kirim audio|input audio|audio baru|upload audio|rekam|voice note|\bvn\b|dari audio/.test(t)) return 1;
+  if (/stiker lain|dari stiker|ambil.*stiker|donor|stiker suara|stiker yang lain/.test(t)) return 2;
+  return null;
+}
+
+// Teks pertanyaan saat stiker polos diterima tanpa audio tersimpan
+export function injectChoiceQuestion() {
+  return (
+    "🎵 Mau suntik audio dari mana?\n" +
+    "1️⃣ Kirim audio (mp3/ogg/m4a/VN) — balas *1*\n" +
+    "2️⃣ Ambil dari stiker lain — balas *2*\n" +
+    "⏰ Berlaku 5 menit."
+  );
+}
+
+// Stiker donor ternyata stiker biasa (tanpa audio) — sopan, beri kesempatan lagi
+export const NO_AUDIO_DONOR_TEXT =
+  "🙏 Stiker ini tidak ada audionya (stiker biasa). Kirim stiker suara lain ya, atau ketik *batal* untuk berhenti.";
+
+export const DONOR_DOWNLOAD_FAIL_TEXT =
+  "❌ Gagal mengambil audio dari stiker itu. Coba kirim stiker suara lain, atau ketik *batal*.";
+
 export const DENIED_TEXT =
   "🔒 Maaf, bot ini hanya bisa dipakai oleh pengguna yang diizinkan.";

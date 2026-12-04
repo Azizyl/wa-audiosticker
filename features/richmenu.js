@@ -119,7 +119,7 @@ html,body{background:transparent;color:var(--ink);font-family:var(--sys);}
       <div class="title">Bot Audiosticker</div>
       <div class="sub">Stiker bersuara native WA 🔊</div>
     </div>
-    <div class="badge">v2</div>
+    <div class="badge">v3</div>
   </div>
 
   <div class="sep"></div>
@@ -136,6 +136,7 @@ html,body{background:transparent;color:var(--ink);font-family:var(--sys);}
   <div class="sect">⚡ PERINTAH</div>
   ${cmd("🎵", "!as", "Mulai sesi audiosticker (bisa + reply media). Urutan bebas: audio dulu atau gambar dulu.")}
   ${cmd("🎬", "video beraudio", "Reply video yang ada suaranya pakai !as → langsung jadi audio sticker animasi, tanpa audio terpisah!")}
+  ${cmd("🎵", "suntik audio", "Kirim stiker polos → balas 1 untuk kirim audio, atau 2 untuk ambil audio dari stiker suara lain.")}
   ${cmd("🖼️", "stiker lama", "Reply stiker yang sudah ada pakai !as (setelah audio disimpan) → langsung diberi suara")}
   ${cmd("📖", "!menu", "Tampilkan kartu menu ini")}
 

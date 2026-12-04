@@ -49,8 +49,104 @@ async function addExif(webpBuf) {
 }
 
 // ── Patch proto WA agar audioStickerMessage tidak dibuang saat relay ──
+// v6: patch diperluas ke DECODE. Skema Baileys tidak mengenal audioStickerMessage
+// (field 134 di Message) maupun audioMessage di StickerMessage (field 26) —
+// decode bawaan membuang keduanya (terbukti: encode 463 byte -> decode hanya
+// tersisa messageContextInfo). Tanpa patch decode, audio dari stiker donor
+// yang masuk tidak akan pernah terlihat bot.
 function patchMessageProto(M) {
-  if (!M || M.__audioStickerPatchedV4) return;
+  if (!M || M.__audioStickerPatchedV6) return;
+
+  // --- Decode: baca field tak dikenal dari bytes mentah (wire parsing minimal) ---
+  const skipVarint = (buf, pos) => {
+    let p = pos;
+    while (p < buf.length && p < pos + 10) {
+      if ((buf[p++] & 0x80) === 0) return p;
+    }
+    return p;
+  };
+  const readTag = (buf, pos) => {
+    let value = 0;
+    let shift = 0;
+    let p = pos;
+    while (p < buf.length && p < pos + 5) {
+      const b = buf[p++];
+      value |= (b & 0x7f) << shift;
+      if ((b & 0x80) === 0) return [value, p];
+      shift += 7;
+    }
+    return [null, p];
+  };
+  const skipFieldBytes = (buf, pos, wire) => {
+    if (wire === 0) return skipVarint(buf, pos);
+    if (wire === 1) return pos + 8;
+    if (wire === 5) return pos + 4;
+    if (wire === 2) {
+      const [len, p] = readTag(buf, pos);
+      if (len === null) return buf.length;
+      return p + len;
+    }
+    return buf.length; // wire tidak dikenal — berhenti
+  };
+  // Cari satu field length-delimited di bytes pesan (top-level saja).
+  const findLengthDelimitedField = (buf, start, end, fieldNo) => {
+    let pos = start;
+    while (pos < end) {
+      const [tag, p1] = readTag(buf, pos);
+      if (tag === null) return null;
+      const field = tag >>> 3;
+      const wire = tag & 7;
+      if (field === fieldNo && wire === 2) {
+        const [len, p2] = readTag(buf, p1);
+        if (len === null || p2 + len > end) return null;
+        return buf.subarray(p2, p2 + len);
+      }
+      const next = skipFieldBytes(buf, p1, wire);
+      if (next <= pos) return null;
+      pos = next;
+    }
+    return null;
+  };
+  // Ambil (buffer, awal, akhir) dari argumen decode(r, l, e):
+  // r bisa Reader protobufjs (punya .buf/.pos) atau Uint8Array.
+  const decodeArgsRange = (r, l) => {
+    const isReader = r && typeof r === "object" && r.buf instanceof Uint8Array;
+    const buf = isReader ? r.buf : r;
+    if (!(buf instanceof Uint8Array)) return null;
+    const start = isReader ? r.pos : 0;
+    const end = l === undefined ? buf.length : Math.min(buf.length, start + l);
+    return { buf, start, end };
+  };
+
+  if (typeof M.decode === "function") {
+    const prevMsgDecode = M.decode;
+    M.decode = function (r, l, e) {
+      const range = decodeArgsRange(r, l);
+      const msg = prevMsgDecode.call(this, r, l, e);
+      if (range && !msg.audioStickerMessage && M.FutureProofMessage) {
+        const raw = findLengthDelimitedField(range.buf, range.start, range.end, 134);
+        if (raw) {
+          try { msg.audioStickerMessage = M.FutureProofMessage.decode(raw); } catch {}
+        }
+      }
+      return msg;
+    };
+  }
+
+  if (M.StickerMessage && typeof M.StickerMessage.decode === "function") {
+    const prevStickerDecode = M.StickerMessage.decode;
+    M.StickerMessage.decode = function (r, l, e) {
+      const range = decodeArgsRange(r, l);
+      const msg = prevStickerDecode.call(this, r, l, e);
+      if (range && !msg.audioMessage && M.AudioMessage) {
+        const raw = findLengthDelimitedField(range.buf, range.start, range.end, 26);
+        if (raw) {
+          try { msg.audioMessage = M.AudioMessage.decode(raw); } catch {}
+        }
+      }
+      return msg;
+    };
+  }
 
   if (M.StickerMessage && typeof M.StickerMessage.encode === "function") {
     const prevStickerEncode = M.StickerMessage.encode;
@@ -126,12 +222,41 @@ function patchMessageProto(M) {
     };
   }
 
-  M.__audioStickerPatchedV4 = true;
+  M.__audioStickerPatchedV6 = true;
 }
 
 export function ensureAllProtosPatched(extraCtor = null) {
   if (proto?.Message) patchMessageProto(proto.Message);
   if (extraCtor) patchMessageProto(extraCtor);
+}
+
+// Patch proto saat modul dimuat: pesan audio-sticker yang MASUK juga harus
+// ter-decode (audioMessage tidak dibuang), bukan hanya saat mengirim.
+ensureAllProtosPatched();
+
+// ── Stiker donor (v6): ambil audio dari stiker suara yang diterima ──
+// Pesan stiker suara = audioStickerMessage (FutureProof) berisi stickerMessage
+// dengan field audioMessage. Patch decode di atas memulihkan keduanya.
+// Return objek AudioMessage, atau null kalau stiker biasa (tanpa audio).
+export function getDonorAudioMessage(msg) {
+  const m = msg?.message || msg;
+  const inner = m?.audioStickerMessage?.message?.stickerMessage;
+  return inner?.audioMessage || null;
+}
+
+// Download audio dari stiker donor. Return Buffer (ogg opus) atau null.
+export async function downloadDonorAudio(msg) {
+  const audio = getDonorAudioMessage(msg);
+  if (!audio?.url || !audio?.mediaKey) return null;
+  const stream = await downloadContentFromMessage(
+    rewriteMediaUrl(audio),
+    "audio",
+    mediaHostOverride(audio) || undefined
+  );
+  const chunks = [];
+  for await (const chunk of stream) chunks.push(chunk);
+  const buf = Buffer.concat(chunks);
+  return buf.length > 100 ? buf : null;
 }
 
 function generateWaveform(seedBuf, length = 64) {
@@ -328,11 +453,14 @@ function rewriteMediaUrl(mediaObj) {
   } catch { return mediaObj; }
 }
 
-// Download media dari pesan WA (image/sticker/audio/video/document)
+// Download media dari pesan WA (image/sticker/audio/video/document).
+// Stiker suara (audioStickerMessage) diurai ke stickerMessage di dalamnya.
 export async function downloadQuotedBuffer(sock, msg) {
   const rawMsg = msg.message || {};
+  const audioStickerInner = rawMsg.audioStickerMessage?.message?.stickerMessage;
   const mediaObj =
     rawMsg.audioMessage ||
+    audioStickerInner ||
     rawMsg.stickerMessage ||
     rawMsg.imageMessage ||
     rawMsg.documentMessage ||
@@ -340,7 +468,7 @@ export async function downloadQuotedBuffer(sock, msg) {
   if (!mediaObj) return null;
   const dlType = rawMsg.audioMessage
     ? "audio"
-    : rawMsg.stickerMessage
+    : audioStickerInner || rawMsg.stickerMessage
       ? "sticker"
       : rawMsg.imageMessage
         ? "image"

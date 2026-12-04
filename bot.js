@@ -25,12 +25,19 @@ import {
   audioSession,
   videoHasAudio,
   extractAudioFromVideo,
+  getDonorAudioMessage,
+  downloadDonorAudio,
+  ensureAllProtosPatched,
   MEDIA_HOST,
 } from "./features/audiosticker-native.js";
 import {
   isAllowedSender,
   parseVideoChoice,
   videoChoiceQuestion,
+  parseInjectChoice,
+  injectChoiceQuestion,
+  NO_AUDIO_DONOR_TEXT,
+  DONOR_DOWNLOAD_FAIL_TEXT,
   DENIED_TEXT,
 } from "./features/bot-policy.js";
 
@@ -43,14 +50,18 @@ const logger = pino({ level: "silent" });
 const pending = new Map();
 
 function classify(mtype) {
-  const t = Object.keys(mtype || {})[0] || "";
-  if (/^imageMessage$|^stickerMessage$|^videoMessage$/.test(t)) return "media";
-  if (/^audioMessage$/.test(t)) return "audio"; // mp3/ogg/m4a/voice note
-  if (/^documentMessage$/.test(t)) {
-    const name = (mtype.documentMessage?.fileName || "").toLowerCase();
-    if (/\.(mp3|ogg|m4a|wav|opus)$/.test(name)) return "audio";
-    if (/\.(jpg|jpeg|png|webp|gif|mp4)$/.test(name)) return "media";
-    return "unknown";
+  // Cari key konten yang dikenal di SEMUA key — bukan hanya key pertama:
+  // messageContextInfo (field 35) bisa muncul sebelum audioStickerMessage
+  // (field 134) sehingga key pertama bukan konten medianya.
+  for (const t of Object.keys(mtype || {})) {
+    if (/^imageMessage$|^stickerMessage$|^audioStickerMessage$|^videoMessage$/.test(t)) return "media";
+    if (/^audioMessage$/.test(t)) return "audio"; // mp3/ogg/m4a/voice note
+    if (/^documentMessage$/.test(t)) {
+      const name = (mtype.documentMessage?.fileName || "").toLowerCase();
+      if (/\.(mp3|ogg|m4a|wav|opus)$/.test(name)) return "audio";
+      if (/\.(jpg|jpeg|png|webp|gif|mp4)$/.test(name)) return "media";
+      return "unknown";
+    }
   }
   return "unknown";
 }
@@ -62,6 +73,19 @@ function classifyQuoted(mtype) {
   return classify(q);
 }
 
+// Ambil node media dari pesan (bukan key pertama — messageContextInfo bisa duluan).
+// Untuk audioStickerMessage, kembalikan stickerMessage di dalamnya.
+function findMediaNode(mtype) {
+  const m = mtype || {};
+  if (m.audioMessage) return m.audioMessage;
+  if (m.stickerMessage) return m.stickerMessage;
+  if (m.audioStickerMessage?.message?.stickerMessage) return m.audioStickerMessage.message.stickerMessage;
+  if (m.imageMessage) return m.imageMessage;
+  if (m.videoMessage) return m.videoMessage;
+  if (m.documentMessage) return m.documentMessage;
+  return null;
+}
+
 // ambil buffer media: dari pesan langsung ATAU dari pesan yang di-reply
 async function getMediaBuffer(sock, msg, mtype) {
   const quoted = mtype?.extendedTextMessage?.contextInfo?.quotedMessage;
@@ -69,7 +93,7 @@ async function getMediaBuffer(sock, msg, mtype) {
     const buf = await downloadQuotedBuffer(sock, { message: quoted }).catch(() => null);
     if (buf && buf.length > 100) return buf;
   }
-  const node = msg.message[Object.keys(msg.message)[0]];
+  const node = findMediaNode(mtype);
   if (!node?.mediaKey) return null;
   const buf = await downloadQuotedBuffer(sock, msg).catch(() => null);
   if (buf && buf.length > 100) return buf;
@@ -105,6 +129,7 @@ const HELP = `🎨 *Bot Audiosticker — XCPT*
 
 Bisa dibalik (gambar dulu baru audio), dan tanpa \`!as\` juga bisa — media langsung dikenali.
 Stiker yang sudah ada bisa diberi suara: kirim stikernya langsung setelah audio disimpan, atau reply stikernya pakai \`!as\`.
+Suntik audio ke stiker polos: kirim stikernya → balas 1 (kirim audio) atau 2 (ambil audio dari stiker suara lain).
 Video beraudio: bot akan tanya dulu — pakai audio video (balas 1) atau audio lain (balas 2).
 
 Perintah: \`!menu\` bantuan`;
@@ -170,7 +195,77 @@ async function handleVideoChoice(sock, jid, msg, sessionKey, pv, choice) {
   await sendText(sock, jid, msg, "Oke, kirim audionya (mp3/ogg/m4a/VN) 👉");
 }
 
+// ── Suntik audio ke stiker (v6) ──
+function isStickerMessage(mtype) {
+  const keys = Object.keys(mtype || {});
+  return keys.includes("stickerMessage") || keys.includes("audioStickerMessage");
+}
+
+// Stiker di pesan langsung ATAU di pesan yang di-reply
+function hasSticker(mtype) {
+  if (isStickerMessage(mtype)) return true;
+  const q = mtype?.extendedTextMessage?.contextInfo?.quotedMessage;
+  return !!q && isStickerMessage(q);
+}
+
+// Ambil state suntik yang masih berlaku (null kalau tidak ada / kedaluwarsa)
+function getPendingInject(sessionKey) {
+  const p = pending.get(sessionKey);
+  if (!p || (!p.injectChoice && !p.awaitingInjectAudio && !p.awaitingDonor)) return null;
+  if (Date.now() > p.expiresAt) {
+    pending.delete(sessionKey);
+    return null;
+  }
+  return p;
+}
+
+// Timer pembersih state suntik (5 menit, sama seperti pilihan video)
+function setInjectTimeout(sessionKey) {
+  setTimeout(() => {
+    const p = pending.get(sessionKey);
+    if (p && (p.injectChoice || p.awaitingInjectAudio || p.awaitingDonor) && Date.now() >= p.expiresAt) {
+      pending.delete(sessionKey);
+    }
+  }, config.videoDecisionTimeoutMs + 1000).unref();
+}
+
+// Simpan stiker target + tanyakan sumber audio (1/2)
+async function askInjectAudioChoice(sock, jid, msg, sessionKey, stickerBuf) {
+  pending.set(sessionKey, {
+    mediaBuf: stickerBuf,
+    injectChoice: true,
+    expiresAt: Date.now() + config.videoDecisionTimeoutMs,
+  });
+  setInjectTimeout(sessionKey);
+  await sendText(sock, jid, msg, injectChoiceQuestion());
+}
+
+// Proses jawaban "1" / "2" untuk suntik audio
+async function handleInjectChoice(sock, jid, msg, sessionKey, p, choice) {
+  if (choice === 1) {
+    pending.set(sessionKey, {
+      mediaBuf: p.mediaBuf,
+      awaitingInjectAudio: true,
+      expiresAt: Date.now() + config.videoDecisionTimeoutMs,
+    });
+    setInjectTimeout(sessionKey);
+    await sendText(sock, jid, msg, "Oke, kirim audionya (mp3/ogg/m4a/VN) 👉");
+    return;
+  }
+  // choice === 2: ambil audio dari stiker lain (donor)
+  pending.set(sessionKey, {
+    mediaBuf: p.mediaBuf,
+    awaitingDonor: true,
+    expiresAt: Date.now() + config.videoDecisionTimeoutMs,
+  });
+  setInjectTimeout(sessionKey);
+  await sendText(sock, jid, msg, "Oke, kirim stiker suara yang mau diambil audionya 👉");
+}
+
 async function start() {
+  // Patch proto di awal: pesan audio-sticker yang MASUK harus ter-decode
+  // (audioMessage di dalamnya tidak dibuang) — penting untuk stiker donor (v6).
+  ensureAllProtosPatched();
   const { state, saveCreds } = await useMultiFileAuthState(path.join(__dirname, "auth"));
   const { version } = await fetchLatestBaileysVersion();
 
@@ -237,13 +332,26 @@ async function start() {
         return;
       }
 
-      // Jawaban pilihan audio video (balasan "1" / "2")
+      // Jawaban pilihan audio (balasan "1" / "2") — video dulu, lalu suntik stiker
       if (text && !isCmd) {
-        const pv = getPendingVideo(sessionKey);
-        const choice = pv ? parseVideoChoice(text) : null;
-        if (pv && choice) {
-          await handleVideoChoice(sock, jid, msg, sessionKey, pv, choice);
+        const pi = getPendingInject(sessionKey);
+        if (pi && /^(batal|cancel|stop|gak jadi|nggak jadi|tidak jadi)\b/i.test(text)) {
+          pending.delete(sessionKey);
+          await sendText(sock, jid, msg, "👌 Suntik audio dibatalkan.");
           return;
+        }
+        const pv = getPendingVideo(sessionKey);
+        const vchoice = pv ? parseVideoChoice(text) : null;
+        if (pv && vchoice) {
+          await handleVideoChoice(sock, jid, msg, sessionKey, pv, vchoice);
+          return;
+        }
+        if (pi?.injectChoice) {
+          const ichoice = parseInjectChoice(text);
+          if (ichoice) {
+            await handleInjectChoice(sock, jid, msg, sessionKey, pi, ichoice);
+            return;
+          }
         }
       }
 
@@ -256,11 +364,31 @@ async function start() {
       if ((cls === "media" || cls === "audio") && !text) {
         // Video yang menunggu pilihan audio: media baru menggantikannya
         const pv = getPendingVideo(sessionKey);
+        const pi = getPendingInject(sessionKey);
         let p = pending.get(sessionKey);
         if (pv && cls === "media") {
           pending.delete(sessionKey);
           p = null;
         }
+
+        // v6 — menunggu stiker donor: cek audio dari objek pesan langsung,
+        // tanpa download stikernya dulu
+        if (pi?.awaitingDonor && cls === "media") {
+          if (!getDonorAudioMessage(msg)) {
+            await sendText(sock, jid, msg, NO_AUDIO_DONOR_TEXT);
+            return;
+          }
+          const donorAudio = await downloadDonorAudio(msg).catch(() => null);
+          if (!donorAudio) {
+            await sendText(sock, jid, msg, DONOR_DOWNLOAD_FAIL_TEXT);
+            return;
+          }
+          const targetBuf = pi.mediaBuf;
+          await sendNativeAudioSticker(sock, jid, msg, donorAudio, targetBuf);
+          pending.delete(sessionKey);
+          return;
+        }
+
         if (!p) {
           // otomatis mulai sesi
           p = {};
@@ -275,12 +403,29 @@ async function start() {
             await sendNativeAudioSticker(sock, jid, msg, buf, pv.mediaBuf);
             return;
           }
+          // v6 — audio untuk suntik stiker (sudah pilih 1, atau jawab prompt dengan audio langsung)
+          if (pi && (pi.awaitingInjectAudio || pi.injectChoice)) {
+            const targetBuf = pi.mediaBuf;
+            pending.delete(sessionKey);
+            await sendNativeAudioSticker(sock, jid, msg, buf, targetBuf);
+            return;
+          }
+          // v6 — sedang menunggu donor, audio bukan donor
+          if (pi?.awaitingDonor) {
+            await sendText(sock, jid, msg, "⏳ Saya sedang menunggu stiker donor (stiker suara). Kirim stikernya, atau ketik *batal*.");
+            return;
+          }
           p.audioBuf = buf;
           await sendText(sock, jid, msg, "🎵 Audio diterima ✅");
         } else {
           // Video beraudio → tanyakan dulu audionya mau yang mana
           if (isVideo(buf) && (await videoHasAudio(buf))) {
             await askVideoAudioChoice(sock, jid, msg, sessionKey, buf);
+            return;
+          }
+          // v6 — stiker baru saat suntik masih berjalan → ganti target, tanya ulang
+          if (pi && (pi.injectChoice || pi.awaitingInjectAudio) && isStickerMessage(mtype)) {
+            await askInjectAudioChoice(sock, jid, msg, sessionKey, buf);
             return;
           }
           p.mediaBuf = buf;
@@ -290,6 +435,11 @@ async function start() {
             audioSession.delete(sessionKey);
             pending.delete(sessionKey);
             await sendNativeAudioSticker(sock, jid, msg, audioBuf, buf);
+            return;
+          }
+          // v6 — stiker polos tanpa audio → tanya sumber audio (1 = kirim audio, 2 = dari stiker lain)
+          if (isStickerMessage(mtype) && !p.audioBuf) {
+            await askInjectAudioChoice(sock, jid, msg, sessionKey, buf);
             return;
           }
           await sendText(sock, jid, msg, "🖼️ Media diterima ✅");
@@ -354,6 +504,12 @@ async function handleCommand(sock, jid, msg, text, mtype, sessionKey) {
       const { audioBuf } = audioSession.get(sessionKey);
       audioSession.delete(sessionKey);
       await sendNativeAudioSticker(sock, jid, msg, audioBuf, buf);
+      return;
+    }
+
+    // v6 — stiker tanpa audio tersimpan → tanya sumber audio (1/2)
+    if (hasSticker(mtype)) {
+      await askInjectAudioChoice(sock, jid, msg, sessionKey, buf);
       return;
     }
 
