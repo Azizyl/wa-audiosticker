@@ -5,6 +5,67 @@
 //  File ini bisa diuji langsung dengan node.
 // ═══════════════════════════════════════════
 import config from "../config.js";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { execFileSync } from "node:child_process";
+
+const CONFIG_PATH = path.join(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "..",
+  "config.js"
+);
+
+// ── Kelola whitelist dari dalam bot (tanpa restart) ──
+// Owner = entri pertama allowedSenders (LID Nman). Hanya owner yang boleh
+// menambah pengguna — kalau bukan owner, perintah "add user" ditolak.
+export function isOwner(senderId) {
+  const list = config.allowedSenders;
+  if (!Array.isArray(list) || list.length === 0) return true;
+  return normalizeSenderId(senderId) === normalizeSenderId(list[0]);
+}
+
+// Parse perintah "add user": reply ke pesan orang, atau "add user <nomor/LID>".
+// Return { target } | { error: "reply" | "nomor" } | null (bukan perintah add user).
+export function parseAddUser(text, quotedParticipant) {
+  const m = String(text || "")
+    .trim()
+    .match(/^add\s*user\b\s*(.*)$/i);
+  if (!m) return null;
+  const arg = (m[1] || "").trim();
+  if (arg) {
+    let num = arg.replace(/\D/g, "");
+    if (num.startsWith("08")) num = "62" + num.slice(1);
+    if (!/^\d{10,20}$/.test(num)) return { error: "nomor" };
+    return { target: num };
+  }
+  const q = normalizeSenderId(quotedParticipant);
+  if (!q) return { error: "reply" };
+  return { target: q };
+}
+
+// Tambah ke allowlist: tulis config.js dulu, baru ubah daftar di memori —
+// jadi langsung berlaku tanpa restart, dan tetap ada setelah restart.
+// Return "added" | "exists". Throw kalau config.js gagal ditulis.
+export function addAllowedSender(target) {
+  const list = config.allowedSenders;
+  const norm = normalizeSenderId(target);
+  if (list.some((e) => normalizeSenderId(e) === norm)) return "exists";
+  const src = fs.readFileSync(CONFIG_PATH, "utf8");
+  const body = [...list, target].map((n) => `"${n}"`).join(", ");
+  const out = src.replace(
+    /allowedSenders\s*:\s*\[[\s\S]*?\]/,
+    `allowedSenders: [${body}]`
+  );
+  if (out === src)
+    throw new Error("gagal menulis allowedSenders di config.js");
+  fs.writeFileSync(CONFIG_PATH, out);
+  execFileSync(process.execPath, ["--check", CONFIG_PATH], {
+    stdio: "ignore",
+  });
+  list.push(target);
+  return "added";
+}
 
 // "628xxx@s.whatsapp.net" / "963...@lid" / "628xxx" → "628xxx" / "963..."
 export function normalizeSenderId(id) {

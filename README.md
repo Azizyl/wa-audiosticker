@@ -29,6 +29,7 @@ Bot WhatsApp untuk bikin **Audio Sticker** (stiker bersuara dengan ikon speaker 
 ```bash
 npm install
 node bot.js 628xxxxxxxxxx   # akan muncul PAIRING CODE, masukkan di WA → Perangkat Tertaut
+node bot.js 628xxxxxxxxxx qr  # alternatif: tampilkan QR di terminal, scan di WA → Perangkat Tertaut
 ```
 
 ## Konfigurasi
@@ -56,6 +57,11 @@ Semua pengaturan ada di **`config.js`** — kode pairing, nama pack/author, dura
   Kelola lewat perintah (dari folder bot, lalu restart bot):
   `node add-user.js 628xxx` (tambah), `node add-user.js --list` (lihat),
   `node add-user.js --remove 628xxx` (hapus). Nomor `08xxx` otomatis jadi `628xxx`.
+  Atau dari chat WA (tanpa restart): owner membalas pesan seseorang dengan
+  *add user*, atau mengirim *add user 628xxx* / *add user <LID>* — orang itu
+  langsung masuk whitelist (tersimpan juga ke `config.js`). *list user*
+  menampilkan daftar whitelist. Hanya owner (entri pertama `allowedSenders`)
+  yang bisa memakai perintah ini.
 - **Pilihan audio video** (`bot.js`, `features/bot-policy.js`): kalau video beraudio
   dikirim, bot bertanya dulu — balas *1* untuk audio dari video, *2* untuk audio
   lain (pakai audio yang sudah disimpan, atau kirim audio baru). Pilihan kedaluwarsa
@@ -79,3 +85,14 @@ Semua pengaturan ada di **`config.js`** — kode pairing, nama pack/author, dura
   skema Baileys membuang field `audioStickerMessage`/`audioMessage` saat
   decode, jadi patch memulihkannya dari bytes mentah (terbukti lewat
   round-trip encode→decode).
+- **Mode QR** (`bot.js`, v6.1): `node bot.js 628xxx qr` menampilkan QR di
+  console (paket `qrcode-terminal`) untuk pairing lewat scan — alternatif
+  kalau pairing code gagal/expired. QR refresh tiap ~1 menit; tanpa argumen
+  `qr`, bot memakai pairing code seperti biasa. (Catatan: opsi
+  `printQRInTerminal` Baileys 7 sudah deprecated dan tidak menampilkan QR,
+  jadi QR di-render manual dari event `connection.update`.)
+- **Lockfile pakai registry npm resmi** (`package-lock.json`, v6.1): semua URL
+  paket diarahkan ke `https://registry.npmjs.org/` (sebelumnya mirror Tencent
+  `http://mirrors.tencent.com/npm/` — sebagian npm/server menolak fetch
+  "remote" dari sana sehingga `npm install` gagal). Versi & integrity hash
+  tidak berubah.

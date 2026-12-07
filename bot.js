@@ -12,6 +12,7 @@ import makeWASocket, {
 } from "@whiskeysockets/baileys";
 import { Boom } from "@hapi/boom";
 import pino from "pino";
+import qrcode from "qrcode-terminal";
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -32,6 +33,9 @@ import {
 } from "./features/audiosticker-native.js";
 import {
   isAllowedSender,
+  isOwner,
+  parseAddUser,
+  addAllowedSender,
   parseVideoChoice,
   videoChoiceQuestion,
   parseInjectChoice,
@@ -269,6 +273,7 @@ async function start() {
   const { state, saveCreds } = await useMultiFileAuthState(path.join(__dirname, "auth"));
   const { version } = await fetchLatestBaileysVersion();
 
+  const useQr = process.argv[3] === "qr";
   const sock = makeWASocket({
     version,
     logger,
@@ -281,7 +286,7 @@ async function start() {
   sock.ev.on("creds.update", saveCreds);
 
   const botNumber = (process.argv[2] || config.botNumber);
-  if (!sock.authState.creds.registered && botNumber) {
+  if (!useQr && !sock.authState.creds.registered && botNumber) {
     setTimeout(async () => {
       try {
         const code = await sock.requestPairingCode(botNumber.replace(/\D/g, ""), config.pairingCode);
@@ -293,7 +298,11 @@ async function start() {
   }
 
   sock.ev.on("connection.update", (u) => {
-    const { connection, lastDisconnect } = u;
+    const { connection, lastDisconnect, qr } = u;
+    if (useQr && qr) {
+      console.log("=== SCAN QR DI BAWAH INI (refresh tiap ~1 menit) ===");
+      qrcode.generate(qr, { small: true });
+    }
     if (connection === "close") {
       const code = new Boom(lastDisconnect?.error)?.output?.statusCode;
       if (code === DisconnectReason.loggedOut) {
@@ -329,6 +338,63 @@ async function start() {
       if (wantsBot && !isAllowedSender(sender)) {
         console.log("DITOLAK (bukan allowedSenders):", sender);
         await sendText(sock, jid, msg, DENIED_TEXT);
+        return;
+      }
+
+      // "add user" — hanya owner; reply ke pesan orang, atau "add user <nomor/LID>".
+      // Langsung berlaku tanpa restart (daftar di memori + config.js ditulis).
+      if (text && /^add\s*user\b/i.test(text)) {
+        if (!isOwner(sender)) {
+          await sendText(sock, jid, msg, "🔒 Hanya owner yang bisa menambah pengguna.");
+          return;
+        }
+        const ctx = mtype?.extendedTextMessage?.contextInfo;
+        const quoted = ctx?.participant || ctx?.participantAlt;
+        const parsed = parseAddUser(text, quoted);
+        if (parsed?.error === "reply") {
+          await sendText(sock, jid, msg, "↩️ Balas pesan orang yang mau ditambahkan dengan *add user*, atau kirim *add user <nomor/LID>*.");
+          return;
+        }
+        if (parsed?.error === "nomor") {
+          await sendText(sock, jid, msg, "❌ Nomor tidak valid. Contoh: *add user 6281234567890*");
+          return;
+        }
+        const target = parsed.target;
+        const meIds = [sock.authState.creds.me?.lid, sock.authState.creds.me?.id]
+          .map((x) => String(x || "").split("@")[0].replace(/\D/g, ""))
+          .filter(Boolean);
+        if (meIds.includes(target.replace(/\D/g, ""))) {
+          await sendText(sock, jid, msg, "🤖 Itu nomor bot sendiri — tidak perlu ditambahkan.");
+          return;
+        }
+        try {
+          const res = addAllowedSender(target);
+          await sendText(
+            sock, jid, msg,
+            res === "added"
+              ? `✅ Ditambahkan ke whitelist: ${target}\nDia sekarang bisa memakai bot (tanpa restart).`
+              : `ℹ️ ${target} sudah ada di whitelist.`
+          );
+        } catch (e) {
+          console.error("add user gagal:", e.message);
+          await sendText(sock, jid, msg, "❌ Gagal menyimpan ke config.js. Coba lagi atau edit manual.");
+        }
+        return;
+      }
+
+      // "list user" — hanya owner; lihat siapa saja yang diizinkan.
+      if (text && /^list\s*user\b/i.test(text.trim())) {
+        if (!isOwner(sender)) {
+          await sendText(sock, jid, msg, "🔒 Hanya owner yang bisa melihat whitelist.");
+          return;
+        }
+        const list = config.allowedSenders || [];
+        await sendText(
+          sock, jid, msg,
+          list.length
+            ? `👥 Whitelist (${list.length}):\n${list.map((n) => "- " + n).join("\n")}`
+            : "👥 Whitelist kosong — semua orang boleh memakai bot."
+        );
         return;
       }
 
