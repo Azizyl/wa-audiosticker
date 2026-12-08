@@ -58,8 +58,9 @@ Semua pengaturan ada di **`config.js`** — kode pairing, nama pack/author, dura
   `node add-user.js 628xxx` (tambah), `node add-user.js --list` (lihat),
   `node add-user.js --remove 628xxx` (hapus). Nomor `08xxx` otomatis jadi `628xxx`.
   Atau dari chat WA (tanpa restart): owner membalas pesan seseorang dengan
-  *add user*, atau mengirim *add user 628xxx* / *add user <LID>* — orang itu
-  langsung masuk whitelist (tersimpan juga ke `config.js`). *list user*
+  *!add*, atau mengirim *!add 628xxx* / *!add <LID>* — orang itu
+  langsung masuk whitelist (tersimpan juga ke `config.js`). Bentuk lama
+  *add user* tetap jalan. *list user*
   menampilkan daftar whitelist. Hanya owner (entri pertama `allowedSenders`)
   yang bisa memakai perintah ini.
 - **Pilihan audio video** (`bot.js`, `features/bot-policy.js`): kalau video beraudio

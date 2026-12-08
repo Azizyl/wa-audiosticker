@@ -25,14 +25,19 @@ export function isOwner(senderId) {
   return normalizeSenderId(senderId) === normalizeSenderId(list[0]);
 }
 
-// Parse perintah "add user": reply ke pesan orang, atau "add user <nomor/LID>".
+// Parse perintah tambah pengguna. Bentuk yang diterima:
+//   "add user <nomor/LID>" | "add user" (balas pesan orang)
+//   "!add <nomor/LID>" | "!add" (balas pesan orang) — juga ".add"
+//   "!add user <nomor/LID>" juga bisa (kata "user" diabaikan).
 // Return { target } | { error: "reply" | "nomor" } | null (bukan perintah add user).
 export function parseAddUser(text, quotedParticipant) {
   const m = String(text || "")
     .trim()
-    .match(/^add\s*user\b\s*(.*)$/i);
+    .match(/^(?:[.!]\s*add|add\s*user)\b\s*(.*)$/i);
   if (!m) return null;
-  const arg = (m[1] || "").trim();
+  let arg = (m[1] || "").trim();
+  // "!add user" / "add user" tanpa nomor: "user" hanya kata pengisi.
+  if (/^user$/i.test(arg)) arg = "";
   if (arg) {
     let num = arg.replace(/\D/g, "");
     if (num.startsWith("08")) num = "62" + num.slice(1);

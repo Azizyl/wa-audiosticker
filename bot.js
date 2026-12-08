@@ -341,9 +341,9 @@ async function start() {
         return;
       }
 
-      // "add user" — hanya owner; reply ke pesan orang, atau "add user <nomor/LID>".
+      // "add user" / "!add" — hanya owner; reply ke pesan orang, atau "!add <nomor/LID>".
       // Langsung berlaku tanpa restart (daftar di memori + config.js ditulis).
-      if (text && /^add\s*user\b/i.test(text)) {
+      if (text && /^(?:[.!]\s*add|add\s*user)\b/i.test(text)) {
         if (!isOwner(sender)) {
           await sendText(sock, jid, msg, "🔒 Hanya owner yang bisa menambah pengguna.");
           return;
@@ -352,11 +352,11 @@ async function start() {
         const quoted = ctx?.participant || ctx?.participantAlt;
         const parsed = parseAddUser(text, quoted);
         if (parsed?.error === "reply") {
-          await sendText(sock, jid, msg, "↩️ Balas pesan orang yang mau ditambahkan dengan *add user*, atau kirim *add user <nomor/LID>*.");
+          await sendText(sock, jid, msg, "↩️ Balas pesan orang yang mau ditambahkan dengan *!add*, atau kirim *!add <nomor/LID>*.");
           return;
         }
         if (parsed?.error === "nomor") {
-          await sendText(sock, jid, msg, "❌ Nomor tidak valid. Contoh: *add user 6281234567890*");
+          await sendText(sock, jid, msg, "❌ Nomor tidak valid. Contoh: *!add 6281234567890*");
           return;
         }
         const target = parsed.target;
